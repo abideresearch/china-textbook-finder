@@ -71,6 +71,7 @@ article{padding:15px;display:flex;flex-direction:column;gap:13px}
 .info{flex:1;min-width:0}
 h2{font-size:18px;line-height:1.45}
 .ed{font-size:15px;color:#2f5650;margin:2px 0 4px;font-weight:550}
+.catalog{display:inline-flex;align-items:center;min-height:28px;min-width:40px;padding:0 5px;margin:-3px 0;font-weight:500;font-size:13px;text-underline-offset:3px}
 .meta{color:var(--mute);font-size:13px}
 .cover{position:relative;overflow:hidden;flex:none;width:58px;height:78px;display:grid;place-content:center;text-align:center;border-radius:3px 6px 6px 3px;border-left:4px solid #0002;background:var(--tone);color:white;box-shadow:inset 2px 0 #fff4,0 2px 2px #182d2320}
 .cover b{font:600 27px/1.2 Georgia,"Songti SC",serif}
@@ -124,7 +125,7 @@ textarea{width:100%;border:1px solid var(--line);font-size:16px;padding:8px;marg
 <main>
 <button id="back" hidden>‹ 返回全部教材</button>
 <section class="panel" id="panel" aria-label="找教材">
- <label class="search"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m16 16 5 5"/></svg><input id="q" type="search" aria-label="搜索教材" autocomplete="off" maxlength="100" enterkeyhint="search" placeholder="试试「二下数学」或「初一英语人教版」"></label>
+ <label class="search"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m16 16 5 5"/></svg><input id="q" type="search" aria-label="搜索教材" autocomplete="off" maxlength="100" enterkeyhint="search" placeholder="搜「二下数学」或「初一英语」"></label>
  <div id="grades" class="grades" role="group" aria-label="年级"></div>
  <div class="selects">
   <select id="subject" aria-label="学科"></select>
@@ -139,15 +140,15 @@ textarea{width:100%;border:1px solid var(--line);font-size:16px;padding:8px;marg
  <div id="extra" hidden>
   <div class="flex"><label>学段<select id="stage"><option value="">全部学段</option><option>小学</option><option>初中</option></select></label>
   <label>修订情况<select id="rev"><option value="">全部</option><option value="2022修订版">2022 修订版</option><option>现行版</option><option>地理图册</option></select></label></div>
-  <label>PDF 页码<input type="text" inputmode="numeric" id="page" placeholder="例如 35" maxlength="6"><button id="clearPage">清除页码</button></label>
-  <p class="note">仅保留页数足够的书。PDF 从封面开始计数，可能与印刷页码不同。在线翻书和下载文件不会自动跳页。</p>
+  <label>PDF 页码<input aria-label="PDF 页码" type="text" inputmode="numeric" id="page" placeholder="例如 35" maxlength="6"><button id="clearPage">清除页码</button></label>
+  <p class="note">仅保留页数足够的书。PDF 从封面开始计数，可能与印刷页码不同。可尝试在线跳页，下载文件需手动翻页。</p>
  </div>
 </section>
 <p class="note" id="notice" role="status"></p>
 <div class="bar" id="status"><p id="count" role="status"></p><button id="helpButton" aria-expanded="false" aria-controls="help">选版本 · 打不开？</button></div>
 <section id="help" class="help" hidden>
  <p><b>选哪一本？</b> 对照学校发的课本，先看封面的年级、上下册和出版社，再核对版权页的版次。语文可搜“统编”，小学英语请核对起始年级。目录里的“现行版”沿用来源标注。</p>
- <p><b>微信里打不开？</b> 先试“在线翻书”。仍打不开，可点右上角“⋯”选择在浏览器打开，或复制单本链接到浏览器。PDF 来自 GitHub，可能下载较慢或无法访问。大文件建议用 Wi-Fi。</p>
+ <p><b>微信里打不开？</b> 先试“在线翻书”。若阅读器失效，可点版本旁的“目录”再选“看原书”，或改用 PDF。仍打不开，可点右上角“⋯”选择在浏览器打开，或复制单本链接到浏览器。PDF 来自 GitHub，可能下载较慢或无法访问。大文件建议用 Wi-Fi。</p>
  <p><b>发到家长群</b> 点“复制链接”，再粘贴到微信。对方能直接看到这本教材。书架仅保存在当前浏览器里，清理数据后会丢失。</p>
  <p>外部网站的版本、页序和可用性可能变化。<a href="https://github.com/abideresearch/china-textbook-finder/issues" target="_blank" rel="noopener noreferrer">报告失效或错版</a>时请写书名、版本和出错的按钮，勿填孩子姓名或学校。</p>
 </section>
@@ -181,7 +182,7 @@ function bookId(b) {
 }
 const catalog = BOOKS.map(b=>Object.assign({id:bookId(b)},b));
 const byId = new Map(catalog.map(b=>[b.id,b]));
-const aliases = {'道法':'道德与法治','道德法治':'道德与法治','政治':'道德与法治','部编版':'统编版','部编':'统编','人民教育出版社':'人教','北京师范大学出版社':'北师大','北师版':'北师大版','上学期':'上册','下学期':'下册','上半学期':'上册','下半学期':'下册','全册':'全一册','五四制':'五四学制','三起':'三年级起点'};
+const aliases = {'道法':'道德与法治','道德法治':'道德与法治','政治':'道德与法治','部编版':'统编版','部编':'统编','人民教育出版社':'人教','北京师范大学出版社':'北师大','北师版':'北师大版','北师':'北师大','北师大':'北师大','上学期':'上册','下学期':'下册','全册':'全一册','五四制':'五四学制','三起':'三年级起点'};
 const words = [...new Set([...subjects,...catalog.map(b=>fold(b.edition).split(/[ (]/)[0]),'小学','初中','上册','下册','全一册','五四学制','三年级起点','2022修订版','2022课标','2022','现行版','pep',...Object.keys(aliases)])].sort((a,b)=>b.length-a.length);
 function queryParts(input) {
   let q=fold(input).replace(/[，、,;·。()《》/ -]+/g,' ').replace(/初([一二三123])/g,(_,n)=>digits[(+n||digits.indexOf(n))+6]+'年级')
@@ -216,6 +217,7 @@ function filterBook(b,f){
     (!f.edition||b.edition===f.edition)&&(!f.rev||b.revision===f.rev)&&
     (!f.online||b.onlineUrl)&&(!f.page||b.pages>=f.page)&&matches(b,f.parts);
 }
+const readerLink=(b,n)=>b.onlineUrl?b.onlineUrl+'/read'+(n?'?page='+n:''):'';
 const pdfLink=(b,n)=>b.pdfUrl+(n?'#page='+n:'');
 const shareLink=(b,n)=>(location.protocol==='file:'?'https://china-textbook-finder.pages.dev/':location.origin+location.pathname)+'?book='+b.id+(n?'&page='+n:'');
 const BATCH=40, storageKey='textbook.shelf.v1';
@@ -258,10 +260,10 @@ function card(b,n){
   return '<article data-id="'+b.id+'"><div class="line">'+
     '<div class="cover" aria-hidden="true" style="--tone:'+colors[i]+'"><b>'+symbols[i]+'</b><small>'+esc(b.term)+'</small></div>'+
     '<div class="info"><h2>'+stage+digits[b.grade]+'年级'+esc(b.subject)+' '+esc(b.term)+'</h2>'+
-    '<p class="ed">'+esc(b.edition)+'</p><p class="meta">'+rev+b.pages+' 页 · '+esc(b.size)+'</p></div>'+
+    '<p class="ed">'+esc(b.edition)+(b.onlineUrl?' <a class="catalog" target="_blank" rel="noopener noreferrer" aria-label="教材目录 '+name+'" href="'+esc(b.onlineUrl)+'">目录</a>':'')+'</p><p class="meta">'+rev+b.pages+' 页 · '+esc(b.size)+'</p></div>'+
     '<button class="save" aria-pressed="'+isSaved+'" aria-label="收藏 '+name+'">'+star+(isSaved?'已收藏':'收藏')+'</button></div>'+
     (b.big?'<p class="meta warn">大文件，建议用 Wi-Fi 打开 PDF</p>':'')+
-    '<div class="act">'+(b.onlineUrl?a(b.onlineUrl,'在线翻书',true):'')+
+    '<div class="act">'+(b.onlineUrl?a(readerLink(b,n),n?'在线第'+n+'页':'在线翻书',true):'')+
     a(pdfLink(b,n),n?'PDF 第'+n+'页':'打开 PDF',!b.onlineUrl)+
     (!b.onlineUrl?a(b.githubUrl,b.big?'文件列表':'来源页',false):'')+
     '<button class="copy" aria-label="复制链接 '+name+'"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M4 16H3V3h13v1"/></svg>复制链接</button></div>'+
@@ -281,7 +283,7 @@ function render(reset=true){
   $('page').setAttribute('aria-invalid',String(page===null));
   const more=[f.stage,f.rev,page?'第'+page+'页':''].filter(Boolean);
   $('advanced').textContent=(!$('extra').hidden?'收起筛选 ∧':'更多筛选'+(more.length?' ('+more.length+')':' ﹀'));
-  $('notice').textContent=warning||(shelf?'收藏仅保存在当前浏览器中。':page===null?'页码应为正整数，已暂时忽略。':page?'按 PDF 第 '+page+' 页筛选。仅部分浏览器支持跳页，纸质书页码可能不同。':'');
+  $('notice').textContent=warning||(shelf?'收藏仅保存在当前浏览器中。':page===null?'页码应为正整数，已暂时忽略。':page?'按 PDF 第 '+page+' 页筛选。在线翻书会尝试定位，下载后可能要手动翻页。纸书页码可能不同。':'');
   if(!single&&!shelf&&$('extra').hidden&&more.length)$('notice').textContent='已选 '+more.join(' · ')+'。'+$('notice').textContent;
   $('count').innerHTML=single?'分享的教材':(shelf?'我的书架 · ':'')+rows.length+' 本教材 <small>· '+rows.filter(b=>b.onlineUrl).length+' 本可翻书</small>';
   $('list').innerHTML=rows.slice(0,shown).map(b=>card(b,page)).join('')||
