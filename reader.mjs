@@ -1,0 +1,172 @@
+import './compat.js';
+import {getDocument,GlobalWorkerOptions,PDFDataRangeTransport} from './pdf.min.mjs';
+GlobalWorkerOptions.workerSrc=new URL('worker.mjs',import.meta.url).href;
+const $=id=>document.getElementById(id);
+const clamp=(v,l,h)=>Math.max(l,Math.min(v,h));
+const partSize=90*1024*1024, block=512*1024;
+const hint='双指缩放 · 双击放大 · 整页时左右滑动翻页';
+function splitURL(b,i){
+ return b.parts?'https://raw.githubusercontent.com/NBrangerF/China-Textbook-New/main/'+b.path.split('/').map(encodeURIComponent).join('/')+'.part'+(i+1):b.pdfUrl;
+}
+// A temporary failure can affect just one range. Retry against the audited snapshot.
+async function fetchRange(url,options){
+ try{
+  const r=await fetch(url,options);
+  if(r.status===200||r.status===206||r.status===429)return r;
+ }catch(err){if(options.signal.aborted)throw err}
+ await new Promise(resolve=>setTimeout(resolve,700));
+ return fetch(url.replace('/main/','/a986e4f3193b384d25413b267c776c5e26de4b8d/'),options);
+}
+// PDF.js requests logical byte intervals. A book may span multiple upstream files.
+async function readBytes(b,begin,end,signal){
+ const data=new Uint8Array(end-begin);
+ for(let at=begin;at<end;){
+  const span=b.parts?partSize:b.bytes, part=Math.floor(at/span),offset=part*span;
+  const last=Math.min(end,offset+span);
+  const response=await fetchRange(splitURL(b,part),{headers:{Range:'bytes='+(at-offset)+'-'+(last-offset-1)},signal,referrerPolicy:'no-referrer',credentials:'omit'});
+  if(response.status!==206){
+   if(response.status===200&&!b.parts&&begin===0&&b.bytes<=48000000){
+    const bytes=new Uint8Array(await response.arrayBuffer());
+    if(bytes.length===b.bytes)return bytes;
+   }
+   throw Error('Range unavailable');
+  }
+  const buf=new Uint8Array(await response.arrayBuffer());
+  if(buf.length!==last-at)throw Error('Incomplete range');
+  data.set(buf,at-begin);at=last;
+ }
+ return data;
+}
+export function mount(b,start,update){
+ const zone=$('sheet'),ctx=$('paper').getContext('2d',{alpha:false});
+ const ctrl=new AbortController(),signal=ctrl.signal;
+ let task,doc,job,closed=false,failed=false,current=start,serial=0,watch,slow,resize,ready=false;
+ let baseW=0,baseH=0,zoom=1,x=0,y=0,fitMode='page';
+ const points=new Map();
+ function fail(){
+  if(closed||failed)return;
+  failed=true;ready=false;clearTimeout(watch);clearTimeout(slow);ctrl.abort();
+  $('progress').hidden=false;$('rescue').hidden=false;
+  $('loading').textContent='书页未加载成功。请换用下方入口，或在微信右上角选择用浏览器打开。';
+ }
+ function begin(){
+  clearTimeout(watch);clearTimeout(slow);
+  $('progress').hidden=false;$('rescue').hidden=true;$('paper').hidden=true;
+  $('loading').textContent='正在打开第 '+current+' 页…';
+  slow=setTimeout(()=>{if(!closed&&!failed){$('rescue').hidden=false;$('loading').textContent='加载较慢，可以继续等待或换个入口。'}},6500);
+  watch=setTimeout(fail,45000);
+ }
+ function paint(){
+  if(!ready)return;
+  const w=zone.clientWidth,h=zone.clientHeight;
+  x=baseW*zoom>w?clamp(x,w-baseW*zoom,0):(w-baseW*zoom)/2;
+  y=baseH*zoom>h?clamp(y,h-baseH*zoom,0):(h-baseH*zoom)/2;
+  const style=$('paper').style;
+  style.width=baseW+'px';style.height=baseH+'px';
+  style.transform='translate3d('+x+'px,'+y+'px,0) scale('+zoom+')';
+  $('scaleText').textContent=Math.round(zoom*100)+'%';
+  $('minus').disabled=zoom<=1;$('plus').disabled=zoom>=6;
+ }
+ function fit(mode){
+  if(!ready)return;
+  fitMode=mode;
+  let s=Math.min((zone.clientWidth-4)/ctx.canvas.width,(zone.clientHeight-4)/ctx.canvas.height);
+  baseW=ctx.canvas.width*s;baseH=ctx.canvas.height*s;
+  zoom=mode==='width'?clamp((zone.clientWidth-4)/baseW,1,6):1;
+  x=0;y=0;paint();
+ }
+ function scale(value,cx=zone.clientWidth/2,cy=zone.clientHeight/2,dx=0,dy=0){
+  if(!ready)return;
+  const z=clamp(value,1,6);if(z===1)fitMode='page';
+  x=cx-(cx-x)*z/zoom+dx;y=cy-(cy-y)*z/zoom+dy;zoom=z;paint();
+ }
+ async function show(n){
+  if(!doc||failed||closed||n<1||n>doc.numPages)return;
+  const id=++serial;current=n;ready=false;points.clear();begin();update(n);
+  $('leaf').value=n;$('total').textContent='/ '+doc.numPages;
+  $('prev').disabled=n===1;$('next').disabled=n===doc.numPages;$('tip').textContent=hint;
+  const old=job;
+  try{
+   if(old){old.cancel();await old.promise.catch(()=>{})}
+   const page=await doc.getPage(n);
+   if(id!==serial||closed||failed)return;
+   const v=page.getViewport({scale:1}),scale=Math.min(2800/Math.max(v.width,v.height),Math.sqrt(5000000/v.width/v.height));
+   const view=page.getViewport({scale});
+   ctx.canvas.width=Math.ceil(view.width);ctx.canvas.height=Math.ceil(view.height);
+   job=page.render({canvasContext:ctx,viewport:view});await job.promise;
+   if(closed||failed||id!==serial)return;
+   job=null;page.cleanup();clearTimeout(watch);clearTimeout(slow);
+   $('progress').hidden=true;$('paper').hidden=false;ready=true;fit(fitMode);
+   ctx.canvas.setAttribute('aria-label',b.title+' 第 '+n+' 页');
+  }catch(e){if(id===serial)fail()}
+ }
+ $('fit').onclick=()=>fit('page');$('widthFit').onclick=()=>fit('width');
+ $('plus').onclick=()=>scale(zoom*1.35);$('minus').onclick=()=>scale(zoom/1.35);
+ $('prev').onclick=()=>show(current-1);$('next').onclick=()=>show(current+1);
+ $('go').onsubmit=e=>{
+  e.preventDefault();$('leaf').blur();
+  const n=Number($('leaf').value.normalize('NFKC'));
+  if(!doc||!Number.isInteger(n)||n<1||n>doc.numPages){$('leaf').value=current;$('tip').textContent='请输入 1 至 '+b.pages+' 之间的页码';return}
+  show(n);
+ };
+ let first,lastTap;
+ const pair=()=>{
+  const [a,c]=points.values();
+  return {x:(a.x+c.x)/2,y:(a.y+c.y)/2,d:Math.max(1,Math.hypot(a.x-c.x,a.y-c.y))};
+ };
+ function pos(e){const r=zone.getBoundingClientRect();return {x:e.clientX-r.left,y:e.clientY-r.top}}
+ zone.onpointerdown=e=>{
+  if(!ready||(e.pointerType==='mouse'&&e.button!==0)||points.size>=2)return;
+  if(zone.setPointerCapture)zone.setPointerCapture(e.pointerId);points.set(e.pointerId,pos(e));
+  first=points.size===1?{...pos(e),time:Date.now()}:null;
+  if(!first)lastTap=null;
+ };
+ zone.onpointermove=e=>{
+  const p=points.get(e.pointerId);if(!p||!ready)return;
+  const pre=points.size===2&&pair(),q=pos(e);points.set(e.pointerId,q);
+  if(pre){const cur=pair();scale(zoom*cur.d/pre.d,pre.x,pre.y,cur.x-pre.x,cur.y-pre.y)}
+  else{x+=q.x-p.x;y+=q.y-p.y;paint()}
+ };
+ zone.onlostpointercapture=zone.onpointercancel=e=>{if(points.delete(e.pointerId))first=null};
+ zone.onpointerup=e=>{
+  if(!points.delete(e.pointerId)||!first||points.size)return;
+  const q=pos(e),dx=q.x-first.x,dy=q.y-first.y,t=Date.now();
+  if(zoom<=1.01&&Math.abs(dx)>50&&Math.abs(dx)>1.6*Math.abs(dy)&&t-first.time<850)show(current+(dx<0?1:-1));
+  else if(Math.hypot(dx,dy)<12&&t-first.time<400){
+   if(lastTap&&t-lastTap.time<340&&Math.hypot(q.x-lastTap.x,q.y-lastTap.y)<42){
+    if(zoom>1.01)fit('page');else scale(2.4,q.x,q.y);
+    lastTap=null;
+   }else lastTap={...q,time:t};
+  }
+ };
+ const adapt=()=>fit(fitMode);
+ if(typeof ResizeObserver!=='undefined'){resize=new ResizeObserver(adapt);resize.observe(zone)}
+ else window.addEventListener('resize',adapt);
+ begin();
+ (async()=>{
+  const initial=await readBytes(b,0,Math.min(block,b.bytes),signal);
+  if(closed||failed)return;
+  if(String.fromCharCode(...initial.slice(0,5))!=='%PDF-')throw Error('Invalid PDF');
+  const options={disableAutoFetch:true,disableStream:true,rangeChunkSize:block,isEvalSupported:false,enableXfa:false};
+  if(initial.length===b.bytes)options.data=initial;
+  else{
+   const range=new PDFDataRangeTransport(b.bytes,initial);
+   range.requestDataRange=(from,to)=>readBytes(b,from,to,signal).then(bytes=>{
+    if(!closed&&!failed)range.onDataRange(from,bytes);
+   }).catch(fail);
+   options.range=range;
+  }
+  task=getDocument(options);
+  doc=await task.promise;
+  if(doc.numPages!==b.pages)throw Error('File changed');
+  await show(start);
+ })().catch(fail);
+ return ()=>{
+  closed=true;serial++;clearTimeout(watch);clearTimeout(slow);if(resize)resize.disconnect();else window.removeEventListener('resize',adapt);ctrl.abort();
+  if(job)job.cancel();if(task)task.destroy().catch(()=>{});
+  zone.onpointerdown=zone.onpointerup=zone.onpointermove=zone.onpointercancel=zone.onlostpointercapture=null;
+  for(const id of ['fit','widthFit','plus','minus','prev','next'])$(id).onclick=null;
+  $('go').onsubmit=null;
+  ctx.canvas.width=ctx.canvas.height=1;
+ };
+}

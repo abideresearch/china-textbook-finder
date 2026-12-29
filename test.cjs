@@ -35,3 +35,61 @@ assert.equal(links.size,599);
 console.log('Passed. 239 books, 599 unique catalog URLs, search, filters, shared IDs and PDF fragments.');
 console.log(shareLink(search('二下数学人教版')[0],35));
 
+
+assert.equal(catalog.filter(b=>b.ref).length,216);
+assert.equal(catalog.filter(b=>b.revision==='现行版'&&b.term==='下册').length,44);
+assert.equal(catalog.filter(b=>b.revision==='现行版'&&b.term==='上册').length,2);
+for(const b of catalog){
+ assert(b.bytes>0);
+ if(b.big)assert.equal(Math.ceil(b.bytes/94371840),b.parts);
+ if(b.ref)assert.match(b.ref,/^[a-f0-9-]{36}$/);
+}
+assert(html.includes('class="main open"'));
+new Function(html.split('<script>')[1].split('</script>')[0]);
+
+// Exercise the real reader event handlers with a synthetic PDF page and no network.
+async function readerTests(){
+ const code=fs.readFileSync('reader.mjs','utf8').split('const $=')[1];
+ const nodes={};
+ const element=id=>nodes[id]??={style:{},setAttribute(){},getBoundingClientRect:()=>({left:0,top:48})};
+ const sheet=element('sheet'),paper=element('paper');
+ sheet.clientWidth=390;sheet.clientHeight=581;
+ paper.getContext=()=>({canvas:paper});
+ const fakePage={getViewport:({scale})=>({width:700*scale,height:1000*scale}),cleanup(){},render:()=>({promise:Promise.resolve(),cancel(){}})};
+ let seen=0,requests=[];
+ const getDocument=()=>({promise:Promise.resolve({numPages:2,getPage:async()=>fakePage}),destroy:async()=>{}});
+ const fetch=async(url,options)=>{
+  requests.push([url,options.headers.Range]);
+  if(requests.length===1)return {status:503};
+  return {status:206,arrayBuffer:async()=>Buffer.from('%PDF-')};
+ };
+ const factory=new Function('document','getDocument','fetch','ResizeObserver','const $='+code.replace('export function mount','function mount')+';return {mount,readBytes}');
+ const {mount,readBytes}=factory({getElementById:element},getDocument,fetch,class{observe(){}disconnect(){}});
+ const b={title:'Sample',bytes:5,pdfUrl:'https://raw.githubusercontent.com/test/test/main/sample.pdf',pages:2};
+ const done=mount(b,1,n=>seen=n);
+ try{
+  await new Promise(r=>setTimeout(r,850));
+  assert.equal(seen,1);assert(requests[1][0].includes('a986e4f'));
+  const point=(pointerId,clientX,clientY=310)=>({pointerId,clientX,clientY,pointerType:'touch',button:0});
+  const down=(...p)=>sheet.onpointerdown(point(...p)),move=(...p)=>sheet.onpointermove(point(...p)),up=(...p)=>sheet.onpointerup(point(...p));
+  const percent=()=>element('scaleText').textContent;
+  assert.equal(percent(),'100%');
+  down(1,145);down(2,245);move(1,85);move(2,305);
+  assert.equal(percent(),'220%');
+  const before=paper.style.transform;up(2,305);move(1,170);up(1,170);
+  assert.notEqual(paper.style.transform,before);assert.equal(seen,1);
+  down(1,85);down(2,305);move(1,145);move(2,245);up(1,145);up(2,245);
+  assert.equal(percent(),'100%');
+  const doubleTap=()=>{down(1,196);up(1,196);down(1,196);up(1,196)};
+  doubleTap();assert.equal(percent(),'240%');doubleTap();assert.equal(percent(),'100%');
+  down(1,300);up(1,55);assert.equal(seen,2);
+  await new Promise(r=>setImmediate(r));
+  sheet.clientWidth=740;sheet.clientHeight=258;element('widthFit').onclick();
+  assert(parseInt(percent())>400);element('fit').onclick();assert.equal(percent(),'100%');
+  const boundary=90*1024*1024;
+  await readBytes({...b,bytes:boundary+5,path:'example.pdf',parts:2},boundary-5,boundary+5,new AbortController().signal);
+  assert.equal(requests.at(-2)[1],'bytes=94371835-94371839');assert.equal(requests.at(-1)[1],'bytes=0-4');
+  console.log('Reader passed: retry, pinch, pan, double tap, swipe, landscape, multipart ranges.');
+ }finally{done()}
+}
+readerTests().catch(err=>{console.error(err);process.exitCode=1});
