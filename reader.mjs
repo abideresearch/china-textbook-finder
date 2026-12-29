@@ -3,58 +3,77 @@ import {getDocument,GlobalWorkerOptions,PDFDataRangeTransport} from './pdf.min.m
 GlobalWorkerOptions.workerSrc=new URL('worker.mjs',import.meta.url).href;
 const $=id=>document.getElementById(id);
 const clamp=(v,l,h)=>Math.max(l,Math.min(v,h));
-const partSize=90*1024*1024, block=512*1024;
-const hint='双指缩放 · 双击放大 · 整页时左右滑动翻页';
+const partSize=90*1024*1024,block=192*1024;
+const hint='双指缩放，双击放大或还原，整页时左右滑动翻页';
+const sameSite=typeof location!=='undefined'&&/(^|\.)china-textbook-finder\.pages\.dev$/.test(location.hostname);
 function splitURL(b,i){
  return b.parts?'https://raw.githubusercontent.com/NBrangerF/China-Textbook-New/main/'+b.path.split('/').map(encodeURIComponent).join('/')+'.part'+(i+1):b.pdfUrl;
 }
-// A temporary failure can affect just one range. Retry against the audited snapshot.
-async function fetchRange(url,options){
- try{
-  const r=await fetch(url,options);
-  if(r.status===200||r.status===206||r.status===429)return r;
- }catch(err){if(options.signal.aborted)throw err}
- await new Promise(resolve=>setTimeout(resolve,700));
- return fetch(url.replace('/main/','/a986e4f3193b384d25413b267c776c5e26de4b8d/'),options);
-}
-// PDF.js requests logical byte intervals. A book may span multiple upstream files.
-async function readBytes(b,begin,end,signal){
- const data=new Uint8Array(end-begin);
- for(let at=begin;at<end;){
-  const span=b.parts?partSize:b.bytes, part=Math.floor(at/span),offset=part*span;
-  const last=Math.min(end,offset+span);
-  const response=await fetchRange(splitURL(b,part),{headers:{Range:'bytes='+(at-offset)+'-'+(last-offset-1)},signal,referrerPolicy:'no-referrer',credentials:'omit'});
-  if(response.status!==206){
-   if(response.status===200&&!b.parts&&begin===0&&b.bytes<=48000000){
-    const bytes=new Uint8Array(await response.arrayBuffer());
-    if(bytes.length===b.bytes)return bytes;
+async function partBytes(b,i,start,end,signal,notify,mode){
+ const direct=splitURL(b,i),local='/book-data/'+b.id+'/'+i+'/'+start+'-'+(end-1);
+ const choices=sameSite?(mode.direct?[direct,local]:[local,direct]):[direct,direct.replace('/main/','/a986e4f3193b384d25413b267c776c5e26de4b8d/')];
+ for(let index=0;index<choices.length;index++){
+  if(signal.aborted)throw Error('Closed');
+  const url=choices[index],relay=url===local;
+  const ctrl=new AbortController(),abort=()=>ctrl.abort();
+  signal.addEventListener('abort',abort,{once:true});
+  const timer=setTimeout(abort,index?14500:8500);
+  try{
+   const r=await fetch(url,{signal:ctrl.signal,credentials:'omit',referrerPolicy:'no-referrer',
+    headers:relay?{}:{Range:'bytes='+start+'-'+(end-1)}});
+   if(r.status!==206&&!(r.status===200&&!relay&&!b.parts&&start===0&&b.bytes<=24000000)){
+    abort();throw Error('Range unavailable');
    }
-   throw Error('Range unavailable');
-  }
-  const buf=new Uint8Array(await response.arrayBuffer());
-  if(buf.length!==last-at)throw Error('Incomplete range');
-  data.set(buf,at-begin);at=last;
+   const data=new Uint8Array(await r.arrayBuffer());
+   if(data.length!==(r.status===206?end-start:b.bytes))throw Error('Incomplete range');
+   if(index)mode.direct=!relay;
+   notify(data.length);return data;
+  }catch(err){
+   if(signal.aborted||index)throw err;
+   notify(0);
+  }finally{clearTimeout(timer);signal.removeEventListener('abort',abort)}
  }
+}
+async function readBytes(b,begin,end,signal,notify=()=>{},mode={}){
+ const pieces=[];
+ for(let at=begin;at<end;){
+  const span=b.parts?partSize:b.bytes,part=Math.floor(at/span),offset=part*span;
+  const last=Math.min(end,offset+span,at+8*block);
+  pieces.push(await partBytes(b,part,at-offset,last-offset,signal,notify,mode));at=last;
+ }
+ if(pieces.length===1)return pieces[0];
+ const data=new Uint8Array(end-begin);
+ let offset=0;for(const p of pieces){data.set(p,offset);offset+=p.length}
  return data;
 }
 export function mount(b,start,update){
  const zone=$('sheet'),ctx=$('paper').getContext('2d',{alpha:false});
  const ctrl=new AbortController(),signal=ctrl.signal;
  let task,doc,job,closed=false,failed=false,current=start,serial=0,watch,slow,resize,ready=false;
+ let received=0;
+ const mode={};
+ function progress(count){
+  if(closed||failed||ready)return;
+  received+=count;
+  const amount=received<1048576?Math.ceil(received/1024)+' KB':(received/1048576).toFixed(1)+' MB';
+  $('loading').textContent=count?'正在读取第 '+current+' 页，已接收 '+amount:'正在切换阅读线路…';
+  clearTimeout(slow);clearTimeout(watch);
+  slow=setTimeout(()=>{if(!closed&&!ready&&!failed){$('rescue').hidden=false;$('loading').textContent='暂时没有收到新数据。可继续等待，或选择其他方式阅读。'}},11000);
+  watch=setTimeout(fail,32000);
+ }
  let baseW=0,baseH=0,zoom=1,x=0,y=0,fitMode='page';
  const points=new Map();
  function fail(){
   if(closed||failed)return;
-  failed=true;ready=false;clearTimeout(watch);clearTimeout(slow);ctrl.abort();
+  failed=true;ready=false;$('busy').hidden=true;clearTimeout(watch);clearTimeout(slow);ctrl.abort();
   $('progress').hidden=false;$('rescue').hidden=false;
-  $('loading').textContent='书页未加载成功。请换用下方入口，或在微信右上角选择用浏览器打开。';
+  $('loading').textContent='未能打开这一页。请重试，或点微信右上角的“…”选择在浏览器中打开。';
  }
  function begin(){
   clearTimeout(watch);clearTimeout(slow);
   $('progress').hidden=false;$('rescue').hidden=true;$('paper').hidden=true;
+  received=0;progress(0);
   $('loading').textContent='正在打开第 '+current+' 页…';
-  slow=setTimeout(()=>{if(!closed&&!failed){$('rescue').hidden=false;$('loading').textContent='加载较慢，可以继续等待或换个入口。'}},6500);
-  watch=setTimeout(fail,45000);
  }
  function paint(){
   if(!ready)return;
@@ -90,9 +109,10 @@ export function mount(b,start,update){
    if(old){old.cancel();await old.promise.catch(()=>{})}
    const page=await doc.getPage(n);
    if(id!==serial||closed||failed)return;
-   const v=page.getViewport({scale:1}),scale=Math.min(2800/Math.max(v.width,v.height),Math.sqrt(5000000/v.width/v.height));
+   const v=page.getViewport({scale:1}),scale=Math.min(2200/Math.max(v.width,v.height),Math.sqrt(3400000/v.width/v.height));
    const view=page.getViewport({scale});
    ctx.canvas.width=Math.ceil(view.width);ctx.canvas.height=Math.ceil(view.height);
+   $('loading').textContent='正在显示第 '+n+' 页…';
    job=page.render({canvasContext:ctx,viewport:view});await job.promise;
    if(closed||failed||id!==serial)return;
    job=null;page.cleanup();clearTimeout(watch);clearTimeout(slow);
@@ -144,16 +164,24 @@ export function mount(b,start,update){
  else window.addEventListener('resize',adapt);
  begin();
  (async()=>{
-  const initial=await readBytes(b,0,Math.min(block,b.bytes),signal);
+  // A PDF viewer needs both the header and the cross-reference table near the end.
+  const last=Math.floor((b.bytes-1)/block)*block;
+  const read=(from,to)=>readBytes(b,from,to,signal,progress,mode);
+  let tail=last?read(last,b.bytes).catch(()=>null):null;
+  const initial=await read(0,Math.min(block,b.bytes));
   if(closed||failed)return;
   if(String.fromCharCode(...initial.slice(0,5))!=='%PDF-')throw Error('Invalid PDF');
   const options={disableAutoFetch:true,disableStream:true,rangeChunkSize:block,isEvalSupported:false,enableXfa:false};
   if(initial.length===b.bytes)options.data=initial;
   else{
    const range=new PDFDataRangeTransport(b.bytes,initial);
-   range.requestDataRange=(from,to)=>readBytes(b,from,to,signal).then(bytes=>{
+   range.requestDataRange=(from,to)=>{
+    const pending=from===last&&to===b.bytes&&tail?tail.then(d=>d||read(from,to)):read(from,to);
+    if(from===last)tail=null;
+    pending.then(bytes=>{
     if(!closed&&!failed)range.onDataRange(from,bytes);
-   }).catch(fail);
+    }).catch(fail);
+   };
    options.range=range;
   }
   task=getDocument(options);

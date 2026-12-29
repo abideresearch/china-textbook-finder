@@ -93,3 +93,32 @@ async function readerTests(){
  }finally{done()}
 }
 readerTests().catch(err=>{console.error(err);process.exitCode=1});
+
+// Validate the constrained Cloudflare route without any network traffic.
+async function routeTest(){
+ const source=fs.readFileSync('_worker.js','utf8');
+ let calls=0;
+ const mock=async(url,{headers})=>{
+  calls++;
+  assert(url.startsWith('https://raw.githubusercontent.com/NBrangerF/China-Textbook-New/main/'));
+  assert.equal(headers.Range,'bytes=0-9');
+  return new Response(new Uint8Array(10),{status:206,headers:{'Content-Range':'bytes 0-9/'+catalog[0].bytes}});
+ };
+ const worker=new Function('fetch',source.replace('export default {','const worker={')+';return worker;')(mock);
+ const endpoint='https://example.com/book-data/'+catalog[0].id+'/0/';
+ for(const invalid of ['0-9999999','2-1','0-9?url=http://example.com','1-xyz']){
+  assert((await worker.fetch(new Request(endpoint+invalid))).status>=400);
+ }
+ assert.equal(calls,0);
+ const ok=await worker.fetch(new Request(endpoint+'0-9'));
+ assert.equal(ok.status,206);
+ assert.equal((await ok.arrayBuffer()).byteLength,10);
+ assert.equal(calls,1);
+ const paths=new Function(source.replace('export default {','const worker={')+';return books;')();
+ for(const b of catalog){
+  assert.deepEqual(paths[b.id],[b.path||decodeURIComponent(b.pdfUrl.split('/main/')[1]),b.bytes,b.parts||0]);
+ }
+ assert(!html.includes('加载较慢'));
+ console.log('Checked 239 allowed paths, ranges and response validation.');
+}
+routeTest().catch(e=>{console.error(e);process.exitCode=1});
