@@ -122,3 +122,30 @@ async function routeTest(){
  console.log('Checked 239 allowed paths, ranges and response validation.');
 }
 routeTest().catch(e=>{console.error(e);process.exitCode=1});
+
+// Simulate 24 seconds of continuous delivery without waiting on a real clock.
+async function streamTest(){
+ const code=fs.readFileSync('reader.mjs','utf8').split('const $=')[1].split('export function mount')[0];
+ let now=0,seq=0,calls=0;
+ const jobs=new Map(),progress=[];
+ const start=(fn,ms)=>{jobs.set(++seq,{fn,at:now+ms});return seq};
+ const mock=async(url,{signal})=>{
+  calls++;
+  let i=0;
+  return {status:206,body:{getReader:()=>({
+   async read(){
+    if(i===4)return {done:true};
+    now+=6000;
+    for(const t of jobs.values())if(t.at<=now)t.fn();
+    assert.equal(signal.aborted,false);
+    return {done:false,value:Uint8Array.of(++i)};
+   },releaseLock(){}
+  })}};
+ };
+ const read=new Function('fetch','location','setTimeout','clearTimeout','const $='+code+';return readBytes')(mock,{hostname:'china-textbook-finder.pages.dev'},start,id=>jobs.delete(id));
+ const data=await read(catalog[0],0,4,new AbortController().signal,n=>progress.push(n));
+ assert.deepEqual([...data],[1,2,3,4]);assert.deepEqual(progress,[1,1,1,1]);
+ assert.equal(calls,1);assert.equal(jobs.size,0);
+ console.log('Passed 24s simulated stream without retries.');
+}
+streamTest().catch(e=>{console.error(e);process.exitCode=1});

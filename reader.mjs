@@ -17,17 +17,41 @@ async function partBytes(b,i,start,end,signal,notify,mode){
   const url=choices[index],relay=url===local;
   const ctrl=new AbortController(),abort=()=>ctrl.abort();
   signal.addEventListener('abort',abort,{once:true});
-  const timer=setTimeout(abort,index?14500:8500);
+  // Allow slow connections to finish while bytes keep arriving.
+  let timer;
+  const reset=()=>{clearTimeout(timer);timer=setTimeout(abort,index?16000:12000)};
+  reset();
   try{
    const r=await fetch(url,{signal:ctrl.signal,credentials:'omit',referrerPolicy:'no-referrer',
     headers:relay?{}:{Range:'bytes='+start+'-'+(end-1)}});
    if(r.status!==206&&!(r.status===200&&!relay&&!b.parts&&start===0&&b.bytes<=24000000)){
     abort();throw Error('Range unavailable');
    }
-   const data=new Uint8Array(await r.arrayBuffer());
-   if(data.length!==(r.status===206?end-start:b.bytes))throw Error('Incomplete range');
+   reset();
+   const expected=r.status===206?end-start:b.bytes;
+   let data;
+   if(r.body&&typeof r.body.getReader==='function'){
+    const stream=r.body.getReader();
+    data=new Uint8Array(expected);
+    let offset=0;
+    try{
+     for(;;){
+      const {done,value}=await stream.read();
+      if(done)break;
+      if(!value.length)continue;
+      if(offset+value.length>expected){abort();throw Error('Oversized range')}
+      data.set(value,offset);offset+=value.length;
+      reset();notify(value.length);
+     }
+    }finally{stream.releaseLock()}
+    if(offset!==expected)throw Error('Incomplete range');
+   }else{
+    data=new Uint8Array(await r.arrayBuffer());
+    if(data.length!==expected)throw Error('Incomplete range');
+    notify(data.length);
+   }
    if(index)mode.direct=!relay;
-   notify(data.length);return data;
+   return data;
   }catch(err){
    if(signal.aborted||index)throw err;
    notify(0);
@@ -55,10 +79,11 @@ export function mount(b,start,update){
  function progress(count){
   if(closed||failed||ready)return;
   received+=count;
+  if(count)$('rescue').hidden=true;
   const amount=received<1048576?Math.ceil(received/1024)+' KB':(received/1048576).toFixed(1)+' MB';
   $('loading').textContent=count?'正在读取第 '+current+' 页，已接收 '+amount:'正在切换阅读线路…';
   clearTimeout(slow);clearTimeout(watch);
-  slow=setTimeout(()=>{if(!closed&&!ready&&!failed){$('rescue').hidden=false;$('loading').textContent='暂时没有收到新数据。可继续等待，或选择其他方式阅读。'}},11000);
+  slow=setTimeout(()=>{if(!closed&&!ready&&!failed){$('rescue').hidden=false;$('loading').textContent='暂时没有收到新数据。可继续等待，或选择其他方式阅读。'}},15000);
   watch=setTimeout(fail,32000);
  }
  let baseW=0,baseH=0,zoom=1,x=0,y=0,fitMode='page';

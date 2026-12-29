@@ -502,7 +502,7 @@ function enterReader(b,n,push){
   }
  }
  const slow=setTimeout(()=>{if(run===readerRun){$('loading').textContent='正在准备阅读器，也可以选择以下方式阅读。';$('rescue').hidden=false}},12000);
- import('./reader.mjs?v=20261229').then(module=>{
+ import('./reader.mjs?v=20261229b').then(module=>{
   clearTimeout(slow);
   if(run===readerRun)stopReader=module.mount(b,n,update);
  }).catch(()=>{
