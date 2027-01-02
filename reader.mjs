@@ -3,21 +3,21 @@ import {getDocument,GlobalWorkerOptions,PDFDataRangeTransport} from './pdf.min.m
 GlobalWorkerOptions.workerSrc=new URL('worker.mjs',import.meta.url).href;
 const $=id=>document.getElementById(id);
 const clamp=(v,l,h)=>Math.max(l,Math.min(v,h));
-const partSize=90*1024*1024,block=192*1024;
+const partSize=90*1024*1024,block=192*1024,pinnedCommit='a986e4f3193b384d25413b267c776c5e26de4b8d';
 const hint='双指缩放，双击放大或还原，整页时左右滑动翻页';
-const sameSite=typeof location!=='undefined'&&/(^|\.)china-textbook-finder\.pages\.dev$/.test(location.hostname);
+const sameSite=typeof location!=='undefined'&&location.protocol!=='file:'&&!/\.github\.io$/i.test(location.hostname||'');
 function splitURL(b,i){
  return b.parts?'https://raw.githubusercontent.com/NBrangerF/China-Textbook-New/main/'+b.path.split('/').map(encodeURIComponent).join('/')+'.part'+(i+1):b.pdfUrl;
 }
 async function partBytes(b,i,start,end,signal,notify,mode){
- const direct=splitURL(b,i),local='/book-data/'+b.id+'/'+i+'/'+start+'-'+(end-1);
- const choices=sameSite?(mode.direct?[direct,local]:[local,direct]):[direct,direct.replace('/main/','/a986e4f3193b384d25413b267c776c5e26de4b8d/')];
+ const direct=splitURL(b,i),pinned=direct.replace('/main/','/'+pinnedCommit+'/');
+ const local='/book-data/'+b.id+'/'+i+'/'+start+'-'+(end-1);
+ const choices=sameSite?(mode.direct?[direct,pinned,local]:[local,direct,pinned]):[direct,pinned];
  for(let index=0;index<choices.length;index++){
   if(signal.aborted)throw Error('Closed');
   const url=choices[index],relay=url===local;
   const ctrl=new AbortController(),abort=()=>ctrl.abort();
   signal.addEventListener('abort',abort,{once:true});
-  // Allow slow connections to finish while bytes keep arriving.
   let timer;
   const reset=()=>{clearTimeout(timer);timer=setTimeout(abort,index?16000:12000)};
   reset();
@@ -53,52 +53,88 @@ async function partBytes(b,i,start,end,signal,notify,mode){
    if(index)mode.direct=!relay;
    return data;
   }catch(err){
-   if(signal.aborted||index)throw err;
+   if(signal.aborted||index===choices.length-1)throw err;
    notify(0);
   }finally{clearTimeout(timer);signal.removeEventListener('abort',abort)}
  }
 }
 async function readBytes(b,begin,end,signal,notify=()=>{},mode={}){
+ const cacheKey=mode.cache?begin+'-'+end:null;
+ if(cacheKey&&mode.cache.has(cacheKey)){
+  const hit=mode.cache.get(cacheKey);
+  mode.cache.delete(cacheKey);mode.cache.set(cacheKey,hit);
+  return hit;
+ }
  const pieces=[];
  for(let at=begin;at<end;){
   const span=b.parts?partSize:b.bytes,part=Math.floor(at/span),offset=part*span;
   const last=Math.min(end,offset+span,at+8*block);
   pieces.push(await partBytes(b,part,at-offset,last-offset,signal,notify,mode));at=last;
  }
- if(pieces.length===1)return pieces[0];
- const data=new Uint8Array(end-begin);
- let offset=0;for(const p of pieces){data.set(p,offset);offset+=p.length}
+ let data;
+ if(pieces.length===1)data=pieces[0];
+ else{
+  data=new Uint8Array(end-begin);
+  let offset=0;for(const p of pieces){data.set(p,offset);offset+=p.length}
+ }
+ if(cacheKey){
+  mode.cache.set(cacheKey,data);
+  mode.cacheBytes=(mode.cacheBytes||0)+data.length;
+  while(mode.cacheBytes>24*1024*1024&&mode.cache.size>1){
+   const firstKey=mode.cache.keys().next().value;
+   mode.cacheBytes-=mode.cache.get(firstKey).length;
+   mode.cache.delete(firstKey);
+  }
+ }
  return data;
 }
-export function mount(b,start,update){
+export function mount(b,start,update,opts={}){
  const zone=$('sheet'),ctx=$('paper').getContext('2d',{alpha:false});
  const ctrl=new AbortController(),signal=ctrl.signal;
- let task,doc,job,closed=false,failed=false,current=start,serial=0,watch,slow,resize,ready=false;
- let received=0;
- const mode={};
+ let task,doc,job,closed=false,failed=false,current=start,serial=0,watch,slow,prefetchTimer,resize,ready=false;
+ let received=0,activeOffset=typeof opts.offset==='number'?opts.offset:null;
+ const mode={cache:new Map(),cacheBytes:0};
+ function hasOffset(){return typeof activeOffset==='number'&&activeOffset>=0&&activeOffset<b.pages}
+ function displayPage(pdfPage){
+  if(!hasOffset())return {printed:null,label:String(pdfPage),total:'/ '+b.pages,sub:'PDF 页码（未校准）'};
+  const p=pdfPage-activeOffset,maxP=Math.max(1,b.pages-activeOffset);
+  if(p>=1)return {printed:p,label:String(p),total:'/ '+maxP,sub:'纸质第 '+p+' 页 · PDF 第 '+pdfPage+' 页'};
+  return {printed:null,label:'前'+pdfPage,total:'/ '+maxP,sub:'封面/目录 · PDF 第 '+pdfPage+' 页'};
+ }
+ function syncPageUI(n){
+  const info=displayPage(n);
+  if($('leaf'))$('leaf').value=info.printed!==null?info.printed:n;
+  if($('total'))$('total').textContent=info.total;
+  if($('pageMeta'))$('pageMeta').textContent=info.sub;
+  if($('prev'))$('prev').disabled=n<=1;
+  if($('next'))$('next').disabled=n>=b.pages;
+ }
  function progress(count){
   if(closed||failed||ready)return;
   received+=count;
-  if(count)$('rescue').hidden=true;
+  if(count&&$('rescue'))$('rescue').hidden=true;
   const amount=received<1048576?Math.ceil(received/1024)+' KB':(received/1048576).toFixed(1)+' MB';
-  $('loading').textContent=count?'正在读取第 '+current+' 页，已接收 '+amount:'正在切换阅读线路…';
+  const info=displayPage(current);
+  const label=info.printed!==null?'第 '+info.printed+' 页':'PDF 第 '+current+' 页';
+  if($('loading'))$('loading').textContent=count?'正在读取'+label+'，已接收 '+amount:'正在切换阅读线路…';
   clearTimeout(slow);clearTimeout(watch);
-  slow=setTimeout(()=>{if(!closed&&!ready&&!failed){$('rescue').hidden=false;$('loading').textContent='暂时没有收到新数据。可继续等待，或选择其他方式阅读。'}},15000);
-  watch=setTimeout(fail,32000);
+  slow=setTimeout(()=>{if(!closed&&!ready&&!failed){if($('rescue'))$('rescue').hidden=false;if($('loading'))$('loading').textContent='暂时没有收到新数据。可继续等待，或切换备用线路。'}},15000);
+  watch=setTimeout(fail,34000);
  }
  let baseW=0,baseH=0,zoom=1,x=0,y=0,fitMode='page';
  const points=new Map();
  function fail(){
   if(closed||failed)return;
-  failed=true;ready=false;$('busy').hidden=true;clearTimeout(watch);clearTimeout(slow);ctrl.abort();
-  $('progress').hidden=false;$('rescue').hidden=false;
-  $('loading').textContent='未能打开这一页。请重试，或点微信右上角的“…”选择在浏览器中打开。';
+  failed=true;ready=false;if($('busy'))$('busy').hidden=true;clearTimeout(watch);clearTimeout(slow);clearTimeout(prefetchTimer);ctrl.abort();
+  if($('progress'))$('progress').hidden=false;if($('rescue'))$('rescue').hidden=false;
+  if($('loading'))$('loading').textContent='未能打开这一页。请点“重新加载”，或点微信右上角“…”用浏览器打开。';
  }
  function begin(){
-  clearTimeout(watch);clearTimeout(slow);
-  $('progress').hidden=false;$('rescue').hidden=true;$('paper').hidden=true;
+  clearTimeout(watch);clearTimeout(slow);clearTimeout(prefetchTimer);
+  if($('progress'))$('progress').hidden=false;if($('rescue'))$('rescue').hidden=true;if($('paper'))$('paper').hidden=true;
   received=0;progress(0);
-  $('loading').textContent='正在打开第 '+current+' 页…';
+  const info=displayPage(current);
+  if($('loading'))$('loading').textContent='正在打开'+(info.printed!==null?'第 '+info.printed+' 页':'第 '+current+' 页')+'…';
  }
  function paint(){
   if(!ready)return;
@@ -108,15 +144,15 @@ export function mount(b,start,update){
   const style=$('paper').style;
   style.width=baseW+'px';style.height=baseH+'px';
   style.transform='translate3d('+x+'px,'+y+'px,0) scale('+zoom+')';
-  $('scaleText').textContent=Math.round(zoom*100)+'%';
-  $('minus').disabled=zoom<=1;$('plus').disabled=zoom>=6;
+  if($('scaleText'))$('scaleText').textContent=Math.round(zoom*100)+'%';
+  if($('minus'))$('minus').disabled=zoom<=1;if($('plus'))$('plus').disabled=zoom>=6;
  }
- function fit(mode){
+ function fit(nextMode){
   if(!ready)return;
-  fitMode=mode;
+  fitMode=nextMode;
   let s=Math.min((zone.clientWidth-4)/ctx.canvas.width,(zone.clientHeight-4)/ctx.canvas.height);
   baseW=ctx.canvas.width*s;baseH=ctx.canvas.height*s;
-  zoom=mode==='width'?clamp((zone.clientWidth-4)/baseW,1,6):1;
+  zoom=nextMode==='width'?clamp((zone.clientWidth-4)/baseW,1,6):1;
   x=0;y=0;paint();
  }
  function scale(value,cx=zone.clientWidth/2,cy=zone.clientHeight/2,dx=0,dy=0){
@@ -124,36 +160,107 @@ export function mount(b,start,update){
   const z=clamp(value,1,6);if(z===1)fitMode='page';
   x=cx-(cx-x)*z/zoom+dx;y=cy-(cy-y)*z/zoom+dy;zoom=z;paint();
  }
+ function schedulePrefetch(n){
+  clearTimeout(prefetchTimer);
+  if(!doc||closed||failed||n>=doc.numPages||opts.lowData)return;
+  prefetchTimer=setTimeout(()=>{
+   if(!closed&&!failed&&doc&&current===n)doc.getPage(n+1).catch(()=>{});
+  },700);
+ }
  async function show(n){
   if(!doc||failed||closed||n<1||n>doc.numPages)return;
   const id=++serial;current=n;ready=false;points.clear();begin();update(n);
-  $('leaf').value=n;$('total').textContent='/ '+doc.numPages;
-  $('prev').disabled=n===1;$('next').disabled=n===doc.numPages;$('tip').textContent=hint;
+  syncPageUI(n);
+  if($('tip'))$('tip').textContent=hint;
   const old=job;
   try{
    if(old){old.cancel();await old.promise.catch(()=>{})}
    const page=await doc.getPage(n);
    if(id!==serial||closed||failed)return;
-   const v=page.getViewport({scale:1}),scale=Math.min(2200/Math.max(v.width,v.height),Math.sqrt(3400000/v.width/v.height));
-   const view=page.getViewport({scale});
+   const v=page.getViewport({scale:1}),sc=Math.min(2200/Math.max(v.width,v.height),Math.sqrt(3400000/v.width/v.height));
+   const view=page.getViewport({scale:sc});
    ctx.canvas.width=Math.ceil(view.width);ctx.canvas.height=Math.ceil(view.height);
-   $('loading').textContent='正在显示第 '+n+' 页…';
+   if($('loading'))$('loading').textContent='正在渲染书页…';
    job=page.render({canvasContext:ctx,viewport:view});await job.promise;
    if(closed||failed||id!==serial)return;
    job=null;page.cleanup();clearTimeout(watch);clearTimeout(slow);
-   $('progress').hidden=true;$('paper').hidden=false;ready=true;fit(fitMode);
-   ctx.canvas.setAttribute('aria-label',b.title+' 第 '+n+' 页');
+   if($('progress'))$('progress').hidden=true;if($('paper'))$('paper').hidden=false;ready=true;fit(fitMode);
+   const info=displayPage(n);
+   ctx.canvas.setAttribute('aria-label',b.title+' '+(info.printed!==null?'第 '+info.printed+' 页':'PDF 第 '+n+' 页'));
+   schedulePrefetch(n);
   }catch(e){if(id===serial)fail()}
  }
- $('fit').onclick=()=>fit('page');$('widthFit').onclick=()=>fit('width');
- $('plus').onclick=()=>scale(zoom*1.35);$('minus').onclick=()=>scale(zoom/1.35);
- $('prev').onclick=()=>show(current-1);$('next').onclick=()=>show(current+1);
- $('go').onsubmit=e=>{
-  e.preventDefault();$('leaf').blur();
-  const n=Number($('leaf').value.normalize('NFKC'));
-  if(!doc||!Number.isInteger(n)||n<1||n>doc.numPages){$('leaf').value=current;$('tip').textContent='请输入 1 至 '+b.pages+' 之间的页码';return}
-  show(n);
+ function buildExportDataUrl(bw){
+  if(!ready||!ctx.canvas.width)return '';
+  const src=ctx.canvas;
+  const out=document.createElement('canvas');
+  out.width=src.width;out.height=src.height;
+  const octx=out.getContext('2d',{alpha:false});
+  octx.fillStyle='#ffffff';octx.fillRect(0,0,out.width,out.height);
+  octx.drawImage(src,0,0);
+  if(bw){
+   const img=octx.getImageData(0,0,out.width,out.height),d=img.data;
+   for(let i=0;i<d.length;i+=4){
+    const lum=0.299*d[i]+0.587*d[i+1]+0.114*d[i+2];
+    // Bleach yellowish/gray scanned backgrounds to pure white, crisp up text for ink-saving printing.
+    let v=lum>210?255:lum<95?Math.max(0,Math.round(lum*0.65)):Math.round((lum-95)/(210-95)*255);
+    d[i]=d[i+1]=d[i+2]=v;
+   }
+   octx.putImageData(img,0,0);
+  }
+  return out.toDataURL('image/jpeg',bw?0.88:0.92);
+ }
+ if($('fit'))$('fit').onclick=()=>fit('page');
+ if($('widthFit'))$('widthFit').onclick=()=>fit('width');
+ if($('plus'))$('plus').onclick=()=>scale(zoom*1.35);
+ if($('minus'))$('minus').onclick=()=>scale(zoom/1.35);
+ if($('prev'))$('prev').onclick=()=>show(current-1);
+ if($('next'))$('next').onclick=()=>show(current+1);
+ if($('go'))$('go').onsubmit=e=>{
+  e.preventDefault();if($('leaf'))$('leaf').blur();
+  const raw=Number($('leaf').value.normalize('NFKC'));
+  if(!doc||!Number.isInteger(raw)||raw<1){
+   syncPageUI(current);
+   if($('tip'))$('tip').textContent='请输入正确的页码数字';
+   return;
+  }
+  const targetPdf=hasOffset()?raw+activeOffset:raw;
+  if(targetPdf<1||targetPdf>doc.numPages){
+   syncPageUI(current);
+   const maxShown=hasOffset()?Math.max(1,doc.numPages-activeOffset):doc.numPages;
+   if($('tip'))$('tip').textContent='请输入 1 至 '+maxShown+' 之间的页码';
+   return;
+  }
+  show(targetPdf);
  };
+ if($('readerBookmarks')){
+  $('readerBookmarks').onclick=e=>{
+   const btn=e.target.closest('button[data-pdf]');
+   if(!btn)return;
+   const p=Number(btn.dataset.pdf);
+   if(p>=1&&p<=b.pages)show(p);
+  };
+ }
+ if($('exportBtn')&&opts.onExport){
+  $('exportBtn').onclick=()=>opts.onExport({
+   book:b,pdfPage:current,printedPage:displayPage(current).printed,
+   renderImage:bw=>buildExportDataUrl(bw)
+  });
+ }
+ if($('sharePageBtn')&&opts.onSharePage){
+  $('sharePageBtn').onclick=()=>opts.onSharePage({
+   book:b,pdfPage:current,printedPage:displayPage(current).printed
+  });
+ }
+ if($('calibrateBtn')&&opts.onCalibrate){
+  $('calibrateBtn').onclick=()=>opts.onCalibrate({
+   book:b,pdfPage:current,currentOffset:activeOffset,
+   applyOffset:nextOff=>{
+    activeOffset=typeof nextOff==='number'?nextOff:null;
+    syncPageUI(current);
+   }
+  });
+ }
  let first,lastTap;
  const pair=()=>{
   const [a,c]=points.values();
@@ -189,7 +296,6 @@ export function mount(b,start,update){
  else window.addEventListener('resize',adapt);
  begin();
  (async()=>{
-  // A PDF viewer needs both the header and the cross-reference table near the end.
   const last=Math.floor((b.bytes-1)/block)*block;
   const read=(from,to)=>readBytes(b,from,to,signal,progress,mode);
   let tail=last?read(last,b.bytes).catch(()=>null):null;
@@ -215,11 +321,13 @@ export function mount(b,start,update){
   await show(start);
  })().catch(fail);
  return ()=>{
-  closed=true;serial++;clearTimeout(watch);clearTimeout(slow);if(resize)resize.disconnect();else window.removeEventListener('resize',adapt);ctrl.abort();
+  closed=true;serial++;clearTimeout(watch);clearTimeout(slow);clearTimeout(prefetchTimer);
+  if(resize)resize.disconnect();else window.removeEventListener('resize',adapt);ctrl.abort();
   if(job)job.cancel();if(task)task.destroy().catch(()=>{});
+  mode.cache.clear();
   zone.onpointerdown=zone.onpointerup=zone.onpointermove=zone.onpointercancel=zone.onlostpointercapture=null;
-  for(const id of ['fit','widthFit','plus','minus','prev','next'])$(id).onclick=null;
-  $('go').onsubmit=null;
+  for(const id of ['fit','widthFit','plus','minus','prev','next','exportBtn','sharePageBtn','calibrateBtn','readerBookmarks']){if($(id))$(id).onclick=null}
+  if($('go'))$('go').onsubmit=null;
   ctx.canvas.width=ctx.canvas.height=1;
  };
 }

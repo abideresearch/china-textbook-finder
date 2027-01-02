@@ -1,10 +1,14 @@
 // Only the reader's bounded requests for the public catalog can reach this route.
 // No cookies, user-supplied origins, query strings, or persistent PDF storage.
 const span=90*1024*1024;
+const pinned='a986e4f3193b384d25413b267c776c5e26de4b8d';
 export default {
  async fetch(request,env){
   const url=new URL(request.url);
   if(!url.pathname.startsWith('/book-data/'))return env.ASSETS.fetch(request);
+  if(url.pathname==='/book-data/ping'&&(request.method==='GET'||request.method==='HEAD')){
+   return new Response(request.method==='HEAD'?null:'ok',{status:200,headers:{'Content-Type':'text/plain; charset=utf-8','Cache-Control':'no-store'}});
+  }
   const m=url.pathname.match(/^\/book-data\/(b[a-z0-9]{1,8})\/(\d)\/(\d{1,9})-(\d{1,9})$/);
   if(request.method!=='GET'||!m||url.search||!books[m[1]])return new Response(null,{status:404});
   const site=request.headers.get('Sec-Fetch-Site');
@@ -12,19 +16,24 @@ export default {
   const [path,size,count]=books[m[1]],part=Number(m[2]),lo=Number(m[3]),hi=Number(m[4]);
   const bytes=count?Math.min(span,size-part*span):size;
   if(part>=Math.max(count,1)||hi<lo||hi>=bytes||hi-lo>=2097152)return new Response(null,{status:416});
-  const src='https://raw.githubusercontent.com/NBrangerF/China-Textbook-New/main/'+path.split('/').map(encodeURIComponent).join('/')+(count?'.part'+(part+1):'');
-  try{
-   const r=await fetch(src,{redirect:'error',headers:{Range:'bytes='+lo+'-'+hi,'Accept-Encoding':'identity'}});
-   if(r.status!==206||r.headers.get('content-range')!=='bytes '+lo+'-'+hi+'/'+bytes){
-    if(r.body)await r.body.cancel();
-    return new Response(null,{status:502});
-   }
-   return new Response(r.body,{status:206,headers:{
-    'Content-Type':'application/octet-stream','Content-Range':r.headers.get('content-range'),
-    'Cache-Control':'private, no-store','Cross-Origin-Resource-Policy':'same-origin',
-    'X-Content-Type-Options':'nosniff'
-   }});
-  }catch{return new Response(null,{status:502})}
+  const tail=path.split('/').map(encodeURIComponent).join('/')+(count?'.part'+(part+1):'');
+  const refs=['main',pinned];
+  for(const ref of refs){
+   const src='https://raw.githubusercontent.com/NBrangerF/China-Textbook-New/'+ref+'/'+tail;
+   try{
+    const r=await fetch(src,{redirect:'error',headers:{Range:'bytes='+lo+'-'+hi,'Accept-Encoding':'identity'}});
+    if(r.status!==206||r.headers.get('content-range')!=='bytes '+lo+'-'+hi+'/'+bytes){
+     if(r.body)await r.body.cancel();
+     continue;
+    }
+    return new Response(r.body,{status:206,headers:{
+     'Content-Type':'application/octet-stream','Content-Range':r.headers.get('content-range'),
+     'Cache-Control':'private, max-age=3600','Cross-Origin-Resource-Policy':'same-origin',
+     'X-Content-Type-Options':'nosniff'
+    }});
+   }catch{}
+  }
+  return new Response(null,{status:502});
  }
 };
 // Entries generated from the same catalog and stable IDs used by index.html.

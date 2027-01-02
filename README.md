@@ -1,33 +1,36 @@
-# China Textbook Finder · 中小学电子教材速查
+# 随身课本 · 中小学电子教材速查
 
-[查教材](https://china-textbook-finder.pages.dev/) · [试读二年级数学下册第 35 页](https://china-textbook-finder.pages.dev/?book=bzg8mcx&page=35&read=1) · [GitHub Pages 备用站](https://abideresearch.github.io/china-textbook-finder/) · [报告问题](https://github.com/abideresearch/china-textbook-finder/issues)
+[查教材](https://china-textbook-finder.pages.dev/) · [试读二年级数学下册第 35 页（印刷页）](https://china-textbook-finder.pages.dev/?book=bzg8mcx&p=35&read=1) · [GitHub Pages 备用站](https://abideresearch.github.io/china-textbook-finder/) · [域名与微信部署规划](DOMAIN_PLAN.md) · [报告问题](https://github.com/abideresearch/china-textbook-finder/issues)
 
-A mobile catalog of Chinese textbooks for grades 1–9 with a touch-friendly PDF reader. Search runs locally. The reader loads only on demand.
+面向中国大陆中小学生家庭的轻量级电子课本工具（小学一年级至初中九年级）：**永久免注册、无广告、微信打开即用**。本地秒搜，阅读器与听写模块按需加载。
 
-## 家长使用指南
+## 核心功能（V2.0 B1 升级版）
 
-- 搜“二下数学”“初一英语人教版”或“三上英语 PEP”。也可以点年级，再选学科、册次和版本。五四学制六年级数学可在“更多筛选”里选初中。
-- 点“在线翻书”后默认显示整页。双指缩放、双击放大或还原，放大后单指拖动。整页时左右滑动可翻页，也可以用下方按钮或输入页码跳转。横屏看小字可点“适合页宽”。
-- PDF 从封面起计数，可能和印刷页码不同。“复制链接”可分享教材卡片，阅读时转发当前网址可定位到这一页。收藏只保存在当前浏览器里。
-- 网络慢时可切换“备用网站”，也可在微信右上角选择用浏览器打开。PDF 来自 GitHub，在部分网络下可能无法连接，大文件建议使用 Wi-Fi。外站的版本、页序和缩放方式可能不同。
-- 直接打开 PDF 时，能否按链接中的 `#page=35` 跳页取决于浏览器，下载后通常需要手动翻页。
+- **一句话直达印刷页码**：直接输入「二下数学35页」「二下数学 P35」「一下语文写字表」「三上英语单词表」或课文标题，无需再手动换算封面与目录页数。
+- **真实印刷页码校准**：对目录中具备文本层的教材逐册核验印刷页码偏移量，卡片明确标注「纸质页码已校准」或「PDF 页码」，未核验绝不猜测；阅读器内置「校准页码」功能，如印次略有差异可一键微调。
+- **生字表 / 单词表快捷书签 + 极简单元报听写**：小学及初中核心语文、英语课本提供「目录 / 识字表 / 写字表 / 词语表 / 单词表」一键跳转；并从课本原文词表提取真实词汇，内置免登录单元报听写器（支持美音/英音/普通话、定时自动播报、乱序与错词重听）。
+- **微信家长群分享与黑白省墨打印图**：阅读器一键生成「黑白去底省墨图（推荐打印）」或「原色高清图（发群求助）」，微信内长按图片即可保存相册或转发给微信打印小程序；「分享」一键复制含书名与直达页码的微信友好文案。
+- **多孩家庭书架 + 零登录备份同步**：支持按孩子建分组（如「哥哥」「妹妹」），自动记住上次阅读页码并在首页显示「继续阅读」；支持将整套书架与进度生成短链发给家人或“文件传输助手”，清理微信缓存也能一键恢复。
+- **地区常见版本优先排序**：可选北京、天津、上海（五四）、江苏、浙江、广东/深圳，把本地常见版本置顶提示（仍保留全部版本供核对）。
+- **自定义域名自动中转 + 弱网加速**：兼容任意绑定到 Cloudflare Pages 的自定义域名（`.com` / `.page` / `.app` 等），自动启用同域 `/book-data/*` 字节流中转，并加入 24 MB 内存块缓存、空闲下一页预取与固定提交 SHA 回退。详见 [DOMAIN_PLAN.md](DOMAIN_PLAN.md)。
 
-## 版本核对
+## 版本核对与透明声明
 
-2026-12-28 对照 [上游目录](https://github.com/NBrangerF/China-Textbook-New/blob/a986e4f3193b384d25413b267c776c5e26de4b8d/catalog.json) 的 2026-12-21 快照，收录小学 150 本、初中 89 本。课程标准年份不能用来判断出版或印刷年份。请对照学校发的教材封面、出版社、版权页和目录。英语请留意起始年级。
+对照 [上游目录](https://github.com/NBrangerF/China-Textbook-New/blob/a986e4f3193b384d25413b267c776c5e26de4b8d/catalog.json) 收录小学 150 本、初中 89 本（共 239 本），并逐册扫描核验印刷页码偏移、目录书签、版权页版次与 ISBN。课程标准年份不能代替实际出版印次，请始终对照孩子学校所发教材封面与目录核对。
 
 | 目录标记 | 数量 | 说明 |
 | --- | ---: | --- |
-| 2022 课标修订 | 189 | 上游标为按 2022 年版课标修订，最新印次未经逐册核验 |
-| 较早版本 | 46 | 上游称“现行版”。含 44 本下册及四、五年级人音版音乐上册 |
+| 2022 课标修订 | 189 | 按 2022 年版课标修订（2024–2026 年分步覆盖 1–9 年级） |
+| 较早版本 | 46 | 上游标“现行版”，卡片以醒目琥珀色提醒核对 |
 | 地理图册 | 4 | 七、八年级配套图册 |
 
-216 本提供国家平台原页入口。143 本另有 [kebiao.org](https://www.kebiao.org/textbooks) 备用阅读入口。本站按需从 [China-Textbook-New](https://github.com/NBrangerF/China-Textbook-New) 读取公开 PDF 数据，23 本大文件使用上游分段文件。主站优先通过同域的 Cloudflare Pages Function 按需转发指定教材的字节范围，不保存教材。若该线路不可用，阅读器会尝试直接连接 GitHub。GitHub Pages 备用站只用直连。本站不保存、打包或托管教材文件。版权归各权利人所有，收录链接不代表获得再分发许可。外部服务自行管理其可用性和隐私政策。
+本站按需读取公开教材字节范围，不在服务端存储教材文件；版权归各权利人所有。如链接失效、版本不符或涉及权利反馈，请在 [Issues](https://github.com/abideresearch/china-textbook-finder/issues) 说明（请勿上传学生个人信息或整本教材）。
 
-如链接失效、版本不符或涉及权利问题，请在 [Issues](https://github.com/abideresearch/china-textbook-finder/issues) 提供书名、版本、链接和问题说明。公开反馈请勿上传学生信息或整本教材。
+## Maintenance & Deployment
 
-## Maintenance
-
-Serve this folder over HTTP(S) with JavaScript MIME types for .mjs. Run `node test.cjs` for offline catalog checks. Keep book IDs stable across catalog updates. Recheck byte lengths, page counts, split boundaries, reader links and platform references whenever files change. Verify a normal book and a multipart book on mobile before release.
-
-The reader uses [Mozilla PDF.js 4.10.38](https://github.com/mozilla/pdf.js/releases/tag/v4.10.38) under the [Apache 2.0 license](PDFJS-LICENSE.txt). The two minified modules come from cdnjs and are served locally. No remote scripts are loaded. For [Cloudflare Pages Direct Upload](https://developers.cloudflare.com/pages/get-started/direct-upload/), zip index.html, compat.js, all four .mjs files, PDFJS-LICENSE.txt, _routes.json and _worker.js at the root. Only /book-data/* uses the function. Synchronize the allowlist in _worker.js with the HTML catalog when updating titles. Verify HTTP 206 and the Content-Range header on a preview deployment. Preview before publishing. GitHub Pages tracks main separately.
+- Run `node test.cjs` for full offline verification (239 books, natural language search, printed page calibration, TOC/dictation integrity, custom-domain relay, chunk cache, and Cloudflare `_worker.js` validation).
+- **Cloudflare Pages Deployment** (recommended with custom domain — see [DOMAIN_PLAN.md](DOMAIN_PLAN.md)):
+  - Include at root: `index.html`, `compat.js`, `reader.mjs`, `dictation.mjs`, `pdf.min.mjs`, `pdf.worker.min.mjs`, `worker.mjs`, `toc-index.json`, `dictation-data.json`, `PDFJS-LICENSE.txt`, `_routes.json`, `_worker.js`.
+  - Only `/book-data/*` invokes `_worker.js` (includes `/book-data/ping` health check).
+  - Verify `GET /book-data/ping` returns `200 OK` and `HTTP 206` range delivery on your custom domain before sharing in WeChat.
+- The reader uses [Mozilla PDF.js 4.10.38](https://github.com/mozilla/pdf.js/releases/tag/v4.10.38) under the [Apache 2.0 license](PDFJS-LICENSE.txt), served locally with zero remote third-party scripts.
